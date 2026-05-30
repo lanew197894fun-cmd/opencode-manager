@@ -34,7 +34,11 @@ export const SkillTool = Tool.define("skill", async (ctx) => {
   const hint = examples.length > 0 ? ` (e.g., ${examples}, ...)` : ""
 
   const parameters = z.object({
-    name: z.string().min(1, "Skill name is required").describe(`The name of the skill from available_skills${hint}`),
+    name: z
+      .string()
+      .min(1, "Skill name is required")
+      .optional()
+      .describe(`The name of the skill from available_skills${hint}`),
   })
 
   return {
@@ -51,10 +55,15 @@ export const SkillTool = Tool.define("skill", async (ctx) => {
       return `Invalid parameters for tool 'skill':\n${formattedErrors}\n\nExpected payload format:\n  {"name": "skill_name"}`
     },
     async execute(params: z.infer<typeof parameters>, ctx) {
+      if (!params.name) {
+        const available = await Skill.all().then((x) => x.map((s) => s.name).join(", "))
+        throw new Error(`Skill name is required. Available skills: ${available || "none"}`)
+      }
+
       const skill = await Skill.get(params.name)
 
       if (!skill) {
-        const available = await Skill.all().then((x) => x.map((skill) => skill.name).join(", "))
+        const available = await Skill.all().then((x) => x.map((s) => s.name).join(", "))
         throw new Error(`Skill "${params.name}" not found. Available skills: ${available || "none"}`)
       }
 

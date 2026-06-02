@@ -1,0 +1,55 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Build outputs
+dist/
+src-tauri/target/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Tauri
+src-tauri/target/
+src-tauri/Cargo.lock
+*.iso
+ia-binary
+opencode-linux-x64-baseline/
+
+# Root-level prebuilt binary (build artifact)
+/opencode
+
+# Independent projects (not part of shared opencode source)
+projects/ClawTeam/
+projects/LinServer880-Dist/
+projects/cc-switch/
+projects/independent/
+projects/opencode-portable/
+projects/opencode-portable-pr8963/
+projects/qwen2api-stable/
+projects/shared-deps/
+projects/.clawteam/
+projects/.vscode/
+projects/_test-*.mjs
+projects/bunfig.toml
+
+# Runtime data (cross-device, not for version control)
+.opencode/
+**/.opencode/

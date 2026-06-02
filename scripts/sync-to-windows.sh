@@ -24,6 +24,10 @@ echo "==> Updating Windows working tree..."
 ssh -o StrictHostKeyChecking=no "$HOST" \
   "cmd /c git -C D:\\Tools\\opencode\\opencode-manager pull --ff-only"
 
+echo "==> Syncing knowledge base to Windows..."
+WIN_KB="D:\\Tools\\opencode\\opencode-manager\\projects\\.opencode\\skill\\knowledge-autosave\\scripts"
+scp -o StrictHostKeyChecking=no -rq projects/.opencode/skill/knowledge-autosave/scripts/0[0-9]-*/ "$HOST:$WIN_KB"
+
 echo "==> Cleaning up..."
 rm -f "$LUX_TMP"
 ssh -o StrictHostKeyChecking=no "$HOST" "cmd /c del $WIN_TMP"

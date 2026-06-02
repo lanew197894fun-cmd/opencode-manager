@@ -7,24 +7,25 @@ set -euo pipefail
 
 HOST="ReaMASTER@100.71.40.106"
 BARE_PATH="D:\\Tools\\opencode\\opencode-bare.git"
-BUNDLE="/tmp/opencode-sync.bundle"
+WIN_TMP="C:\\Users\\ReaMasTer\\opencode-sync.bundle"
+LUX_TMP="/tmp/opencode-sync.bundle"
 
 echo "==> Creating git bundle..."
-git bundle create "$BUNDLE" --all
+git bundle create "$LUX_TMP" --all
 
 echo "==> Copying bundle to Windows..."
-scp -o StrictHostKeyChecking=no "$BUNDLE" "$HOST":"$BUNDLE"
+scp -o StrictHostKeyChecking=no "$LUX_TMP" "$HOST:$WIN_TMP"
 
 echo "==> Fetching bundle into bare repo on Windows..."
 ssh -o StrictHostKeyChecking=no "$HOST" \
-  "cmd /c git -C $BARE_PATH fetch $BUNDLE refs/heads/dev:refs/heads/dev && git -C $BARE_PATH symbolic-ref HEAD refs/heads/dev"
+  "cmd /c git -C $BARE_PATH fetch $WIN_TMP refs/heads/dev:refs/heads/dev && git -C $BARE_PATH symbolic-ref HEAD refs/heads/dev"
 
 echo "==> Updating Windows working tree..."
 ssh -o StrictHostKeyChecking=no "$HOST" \
   "cmd /c git -C D:\\Tools\\opencode\\opencode-manager pull --ff-only"
 
 echo "==> Cleaning up..."
-rm -f "$BUNDLE"
-ssh -o StrictHostKeyChecking=no "$HOST" "cmd /c del $BUNDLE"
+rm -f "$LUX_TMP"
+ssh -o StrictHostKeyChecking=no "$HOST" "cmd /c del $WIN_TMP"
 
 echo "==> Done. Both machines now at: $(git rev-parse HEAD)"

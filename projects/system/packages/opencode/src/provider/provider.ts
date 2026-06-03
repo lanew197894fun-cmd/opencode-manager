@@ -18,6 +18,7 @@ import { iife } from "@/util/iife"
 import { Global } from "../global"
 import path from "path"
 import { Filesystem } from "../util/filesystem"
+import { SysLoad } from "../util/load"
 
 // Direct imports for bundled providers
 import { createAmazonBedrock, type AmazonBedrockProviderSettings } from "@ai-sdk/amazon-bedrock"
@@ -67,13 +68,13 @@ export namespace Provider {
     if (!res.headers.get("content-type")?.includes("text/event-stream")) return res
 
     const reader = res.body.getReader()
-    let lastActivity = Date.now()
+    let lastActivity = performance.now()
 
     const body = new ReadableStream<Uint8Array>({
       async pull(ctrl) {
         const part = await new Promise<Awaited<ReturnType<typeof reader.read>>>((resolve, reject) => {
           const id = setTimeout(() => {
-            const idleTime = Date.now() - lastActivity
+            const idleTime = performance.now() - lastActivity
             const err = new Error(`SSE read timed out after ${idleTime}ms of inactivity (limit: ${ms}ms)`)
             log.warn("sse_timeout", { idleTime, limit: ms, error: err.message })
             ctl.abort(err)
@@ -84,7 +85,7 @@ export namespace Provider {
           reader.read().then(
             (part) => {
               clearTimeout(id)
-              lastActivity = Date.now()
+              lastActivity = performance.now()
               resolve(part)
             },
             (err) => {
@@ -124,7 +125,7 @@ export namespace Provider {
     "@ai-sdk/openai": createOpenAI,
     // Use custom Copilot SDK for openai-compatible to handle Qwen2API error formats
     // Standard @ai-sdk/openai-compatible fails Zod validation on HTTP 200 error responses
-    "@ai-sdk/openai-compatible": createGitHubCopilotOpenAICompatible,
+    "@ai-sdk/openai-compatible": createGitHubCopilotOpenAICompatible as unknown as (options: any) => SDK,
     "@openrouter/ai-sdk-provider": createOpenRouter,
     "@ai-sdk/xai": createXai,
     "@ai-sdk/mistral": createMistral,
@@ -1248,15 +1249,29 @@ export namespace Provider {
       let chunkTimeout = options["chunkTimeout"]
       delete options["chunkTimeout"]
 
-      // Auto-adjust chunkTimeout for Qwen/Reasoning models to prevent premature SSE timeout
+      // Auto-adjust chunkTimeout: only apply 120s when BOTH Qwen AND reasoning
+      // Non-reasoning Qwen models (turbo/flash) get 45s — avoids 2-min wait for simple models
+      // System load is factored in: overloaded laptop gets longer timeouts to avoid false positives
       if (chunkTimeout === undefined || chunkTimeout === null) {
         const isQwen = model.id.toLowerCase().includes("qwen") || model.providerID === "alibaba-cn"
         const isReasoning = model.capabilities.reasoning === true
-        if (isQwen || isReasoning) {
-          chunkTimeout = 300_000 // 300 seconds (5 min) for reasoning/Qwen models
+        let base: number
+        if (isQwen && isReasoning) {
+          base = 120_000 // 2 min: Qwen reasoning (qwq, qwen-plus thinking)
+        } else if (isQwen) {
+          base = 60_000 // 60s: Qwen non-reasoning (turbo, flash, coder)
+        } else if (isReasoning) {
+          base = 120_000 // 2 min: other provider reasoning models
         } else {
-          chunkTimeout = 30_000 // 30 seconds default
+          base = 30_000 // 30s default
         }
+        chunkTimeout = SysLoad.chunkTimeout(base)
+        log.debug("chunk_timeout_adaptive", {
+          modelID: model.id,
+          base,
+          adjusted: chunkTimeout,
+          loadSaturation: SysLoad.saturation().toFixed(2),
+        })
       }
 
       options["fetch"] = async (input: any, init?: BunFetchRequestInit) => {
@@ -1311,42 +1326,113 @@ export namespace Provider {
           })
         }
 
+        let fetchRes = res
+
         if (res.status === 200 && model.api.npm === "@ai-sdk/openai-compatible") {
-          const clonedRes = res.clone()
-          try {
-            const text = await clonedRes.text()
-            // Try to parse as JSON to check for error structure
-            if (text.trim().startsWith("{")) {
-              const body = JSON.parse(text)
-              // Check for Qwen2API error format (error string, error object, or error_code)
-              const hasError = 
-                (typeof body.error === "string") ||
-                (body.error && typeof body.error === "object" && body.error.message) ||
-                (body.error_code && typeof body.error_code === "string")
-              
-              if (hasError) {
-                log.warn("qwen2api_error_intercepted", { 
-                  providerID: model.providerID, 
-                  modelID: model.id, 
-                  error: body.error || body.error_code,
-                  errorCode: body.error_code
+          const ct = res.headers.get("content-type") || ""
+          const isStream = ct.includes("text/event-stream")
+
+          if (isStream) {
+            // Peek at first SSE chunk to detect Qwen2API errors in-stream
+            // without consuming entire body (which would block streaming).
+            const reader = res.body!.getReader()
+            const { done, value } = await reader.read()
+
+            if (!done) {
+              const text = new TextDecoder().decode(value)
+              // Check for Qwen2API error pattern in SSE data lines
+              const dataLines = text.split("\n").filter((l) => l.startsWith("data: "))
+              let hasError = false
+              let errPayload: any = null
+              for (const line of dataLines) {
+                const data = line.slice(6).trim()
+                if (data === "[DONE]") continue
+                try {
+                  const json = JSON.parse(data)
+                  const found =
+                    json.error_code ||
+                    typeof json.error === "string" ||
+                    (json.error && typeof json.error === "object" && json.error.message)
+                  if (found) {
+                    hasError = true
+                    errPayload = json
+                    break
+                  }
+                } catch {}
+              }
+
+              if (hasError && errPayload) {
+                log.warn("qwen2api_sse_error_intercepted", {
+                  providerID: model.providerID,
+                  modelID: model.id,
+                  error: errPayload.error || errPayload.error_code,
+                  errorCode: errPayload.error_code,
                 })
-                // Return a 500 response so SDK's failedResponseHandler takes over
-                // This bypasses the successfulResponseHandler Zod validation
-                return new Response(JSON.stringify(body), {
+                reader.cancel()
+                return new Response(JSON.stringify({ error: errPayload.error || errPayload.error_code }), {
                   status: 500,
                   headers: res.headers,
                 })
               }
+
+              // No error — reconstruct stream with first chunk prepended
+              const reconstructed = new ReadableStream({
+                async start(ctrl) {
+                  ctrl.enqueue(value)
+                  while (true) {
+                    const r = await reader.read()
+                    if (r.done) break
+                    ctrl.enqueue(r.value)
+                  }
+                  ctrl.close()
+                },
+                cancel(reason) {
+                  reader.cancel(reason)
+                },
+              })
+              fetchRes = new Response(reconstructed, {
+                headers: res.headers,
+                status: res.status,
+                statusText: res.statusText,
+              })
             }
-          } catch (e) {
-            // Not JSON or parse error, proceed normally
-            log.debug("fetch_interceptor_parse_error", { error: e })
+          } else {
+            const clonedRes = res.clone()
+            try {
+              const text = await clonedRes.text()
+              // Try to parse as JSON to check for error structure
+              if (text.trim().startsWith("{")) {
+                const body = JSON.parse(text)
+                // Check for Qwen2API error format (error string, error object, or error_code)
+                const hasError =
+                  typeof body.error === "string" ||
+                  (body.error && typeof body.error === "object" && body.error.message) ||
+                  (body.error_code && typeof body.error_code === "string")
+
+                if (hasError) {
+                  log.warn("qwen2api_error_intercepted", {
+                    providerID: model.providerID,
+                    modelID: model.id,
+                    error: body.error || body.error_code,
+                    errorCode: body.error_code,
+                  })
+                  // Return a 500 response so SDK's failedResponseHandler takes over
+                  // This bypasses the successfulResponseHandler Zod validation
+                  return new Response(JSON.stringify(body), {
+                    status: 500,
+                    headers: res.headers,
+                  })
+                }
+              }
+            } catch (e) {
+              // Not JSON or parse error, proceed normally
+              log.debug("fetch_interceptor_parse_error", { error: e })
+            }
           }
         }
 
-        if (!chunkAbortCtl) return res
-        return wrapSSE(res, chunkTimeout, chunkAbortCtl)
+        if (!chunkAbortCtl) return fetchRes
+        return wrapSSE(fetchRes, chunkTimeout, chunkAbortCtl)
       }
 
       const bundledFn = BUNDLED_PROVIDERS[model.api.npm]

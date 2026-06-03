@@ -1,6 +1,7 @@
 import type { NamedError } from "@opencode-ai/util/error"
 import { MessageV2 } from "./message-v2"
 import { iife } from "@/util/iife"
+import { SysLoad } from "@/util/load"
 
 export namespace SessionRetry {
   export const RETRY_INITIAL_DELAY = 2000
@@ -55,7 +56,12 @@ export namespace SessionRetry {
       }
     }
 
-    return Math.min(RETRY_INITIAL_DELAY * Math.pow(RETRY_BACKOFF_FACTOR, attempt - 1), RETRY_MAX_DELAY_NO_HEADERS)
+    // Only apply load multiplier to the default exponential backoff (no explicit retry-after header)
+    const loadMul = SysLoad.retryMultiplier()
+    return Math.min(
+      Math.round(RETRY_INITIAL_DELAY * Math.pow(RETRY_BACKOFF_FACTOR, attempt - 1) * loadMul),
+      RETRY_MAX_DELAY_NO_HEADERS,
+    )
   }
 
   export function retryable(error: ReturnType<NamedError["toObject"]>) {
@@ -92,6 +98,18 @@ export namespace SessionRetry {
 
       // Default: return the original error message
       return error.data.message
+    }
+
+    // NamedError.Unknown with transient SSE/network patterns → retry
+    if (error.name === "Unknown" && typeof error.data?.message === "string") {
+      const msg = error.data.message
+      if (
+        /(SSE read timed out|timed out after|read timed out|socket hang up|i\/o timeout|ETIMEDOUT|ECONNRESET|ECONNREFUSED|network (error|unreachable)|fetch failed|aborted)/i.test(
+          msg,
+        )
+      ) {
+        return `Transient error: ${msg.slice(0, 200)}`
+      }
     }
 
     const json = iife(() => {

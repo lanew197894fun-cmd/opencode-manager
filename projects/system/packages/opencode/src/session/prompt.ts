@@ -733,6 +733,9 @@ export namespace SessionPrompt {
           await Session.updateMessage(processor.message)
           break
         }
+        // Model finished normally (stop/end-turn/length) with no error
+        // and no tool calls pending → exit loop immediately
+        break
       }
 
       if (result === "stop") break

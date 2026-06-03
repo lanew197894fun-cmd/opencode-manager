@@ -8,6 +8,7 @@ import { MessageV2 } from "./message-v2"
 import z from "zod"
 import { Token } from "../util/token"
 import { Log } from "../util/log"
+import { SysLoad } from "@/util/load"
 import { SessionProcessor } from "./processor"
 import { fn } from "@/util/fn"
 import { Agent } from "@/agent/agent"
@@ -108,6 +109,15 @@ export namespace SessionCompaction {
     auto: boolean
     overflow?: boolean
   }) {
+    // Skip auto-compaction when system is severely overloaded — running an LLM
+    // call for summarization would only make CPU contention worse.
+    if (input.auto && SysLoad.saturation() > 1.5) {
+      log.warn("compaction_skipped_overloaded", {
+        saturation: SysLoad.saturation().toFixed(2),
+      })
+      return
+    }
+
     const userMessage = input.messages.findLast((m) => m.info.id === input.parentID)!.info as MessageV2.User
 
     let messages = input.messages

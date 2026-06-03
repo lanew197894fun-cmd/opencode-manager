@@ -3,6 +3,7 @@ import { Bus } from "@/bus"
 import { Log } from "../util/log"
 import { LSPClient } from "./client"
 import path from "path"
+import os from "os"
 import { pathToFileURL, fileURLToPath } from "url"
 import { LSPServer } from "./server"
 import z from "zod"
@@ -11,6 +12,8 @@ import { Instance } from "../project/instance"
 import { Flag } from "@/flag/flag"
 import { Process } from "../util/process"
 import { spawn as lspspawn } from "./launch"
+import { SysLoad } from "@/util/load"
+import { iife } from "@/util/iife"
 
 export namespace LSP {
   const log = Log.create({ service: "lsp" })
@@ -183,6 +186,9 @@ export namespace LSP {
       return []
     }
 
+    const cfg = await Config.get()
+    const maxWorkers = cfg.lsp_max_workers
+
     const extension = path.parse(file).ext || file
     const result: LSPClient.Info[] = []
 
@@ -237,6 +243,26 @@ export namespace LSP {
       const match = s.clients.find((x) => x.root === root && x.serverID === server.id)
       if (match) {
         result.push(match)
+        continue
+      }
+
+      // Enforce maxWorkers limit: skip spawning new LSP if at capacity
+      // Default limit = CPU cores / 2  (rounded up). On 4 cores → 2 workers max.
+      // This prevents tsserver explosion in monorepos (each tsserver uses ~1.5GB + 30% CPU).
+      // When system is overloaded, auto-clamp further.
+      const effMaxWorkers = iife((): number => {
+        const base = maxWorkers ?? Math.max(1, Math.round(os.cpus().length / 2))
+        const sat = SysLoad.saturation()
+        if (sat > 1.0) return 1 // overloaded: stop spawning
+        if (sat > 0.7) return Math.min(base, 2) // busy: at most 2
+        return base
+      })
+      if (effMaxWorkers !== undefined && s.clients.length >= effMaxWorkers) {
+        log.debug("lsp_max_workers_reached", {
+          max: effMaxWorkers,
+          active: s.clients.length,
+          load: SysLoad.saturation().toFixed(2),
+        })
         continue
       }
 

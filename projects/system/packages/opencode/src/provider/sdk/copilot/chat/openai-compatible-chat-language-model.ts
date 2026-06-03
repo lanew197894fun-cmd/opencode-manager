@@ -52,7 +52,7 @@ const createRawJsonResponseHandler = (): ResponseHandler<any> => {
 // Check if a parsed response body is an error (Qwen2API format)
 const isErrorResponse = (body: any): { is: boolean; message: string } => {
   if (!body || typeof body !== "object") return { is: false, message: "" }
-  
+
   // Direct error string
   if (typeof body.error === "string") {
     return { is: true, message: body.error }
@@ -77,9 +77,20 @@ const createSafeEventSourceResponseHandler = (
 ): ResponseHandler<ReadableStream<ParseResult<z.infer<typeof chunkSchema>>>> => {
   return async ({ response }) => {
     const responseHeaders = Object.fromEntries(response.headers.entries())
+    const ct = (response.headers.get("content-type") || "").toLowerCase()
+
+    // ✅ SSE streaming: pass directly to standard handler WITHOUT buffering.
+    // Qwen2API errors come as application/json even with stream=true,
+    // so content-type is a safe discriminator.
+    if (ct.includes("text/event-stream") || ct.includes("text/plain")) {
+      const standardHandler = createEventSourceResponseHandler(chunkSchema)
+      return standardHandler({ url, requestBodyValues, response })
+    }
+
+    // Non-SSE: buffer the body to check for Qwen2API JSON error.
     const text = await response.text()
-    
-    // Check if the entire response is an error object (non-SSE)
+
+    // Check if the entire response is an error object
     let parsed: any
     try {
       parsed = JSON.parse(text)
@@ -87,38 +98,47 @@ const createSafeEventSourceResponseHandler = (
       // Not JSON, proceed with SSE parsing
       parsed = null
     }
-    
+
     if (parsed) {
       const errCheck = isErrorResponse(parsed)
       if (errCheck.is) {
+        const errMsg = errCheck.message
+        const retryableMsg =
+          /rate|overload|too many|try again|timeout|temporarily|busy|忙碌|稍後再試|超時|過載|限流|暫時不可用|擁堵/i.test(
+            errMsg,
+          )
+        const nonRetryableErr =
+          /not found|invalid|unauthorized|disabled|quota|insufficient_quota|no such|not exist|not support|not implement/i.test(
+            errMsg,
+          )
         throw new APICallError({
-          message: errCheck.message,
+          message: errMsg,
           url,
           requestBodyValues,
           statusCode: 500,
           responseHeaders,
           responseBody: text,
-          isRetryable: true,
+          isRetryable: retryableMsg && !nonRetryableErr,
         })
       }
     }
-    
-    // If not an error, use standard SSE handler
-    // Re-create a readable stream from the text for SSE parsing
+
+    // If not an error, reconstruct a readable stream for standard SSE parsing
     const stream = new ReadableStream({
       start(controller) {
         controller.enqueue(new TextEncoder().encode(text))
         controller.close()
-      }
+      },
     })
-    
-    // Use the standard event source handler on the reconstructed stream
+
     const standardHandler = createEventSourceResponseHandler(chunkSchema)
-    return standardHandler({ 
-      response: new Response(stream, { 
-        status: response.status, 
-        headers: response.headers 
-      }) 
+    return standardHandler({
+      url,
+      requestBodyValues,
+      response: new Response(stream, {
+        status: response.status,
+        headers: response.headers,
+      }),
     })
   }
 }
@@ -176,7 +196,12 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV2 {
           isRetryable: false,
         })
       }
-      const errMsg = typeof parsed?.error === "string" ? parsed.error : parsed?.error?.message ?? text
+      const errMsg = typeof parsed?.error === "string" ? parsed.error : (parsed?.error?.message ?? text)
+      const retryableStatus = response.status === 429 || response.status === 503 || response.status >= 500
+      const retryableMsg =
+        /rate|overload|too many|try again|timeout|temporarily|busy|忙碌|稍後再試|超時|過載|限流|暫時不可用|擁堵/i.test(
+          errMsg,
+        )
       throw new APICallError({
         message: errMsg,
         url,
@@ -184,7 +209,7 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV2 {
         statusCode: response.status,
         responseHeaders: Object.fromEntries(response.headers.entries()),
         responseBody: text,
-        isRetryable: true,
+        isRetryable: retryableStatus || retryableMsg,
       })
     }
 
@@ -343,26 +368,33 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV2 {
       if (typeof responseBody.error === "string") {
         isErrorResponse = true
         errorMessage = responseBody.error
-      } 
+      }
       // Check for OpenAI-compatible error object format
-      else if (responseBody.error && 
-               typeof responseBody.error === "object" && 
-               responseBody.error !== null &&
-               typeof responseBody.error.message === "string") {
+      else if (
+        responseBody.error &&
+        typeof responseBody.error === "object" &&
+        responseBody.error !== null &&
+        typeof responseBody.error.message === "string"
+      ) {
         isErrorResponse = true
         errorMessage = responseBody.error.message
       }
       // Check for error_code field that indicates an error
-      else if (responseBody.error_code && 
-               typeof responseBody.error_code === "string") {
+      else if (responseBody.error_code && typeof responseBody.error_code === "string") {
         isErrorResponse = true
-        errorMessage = responseBody.error || 
-                      responseBody.message || 
-                      `Error code: ${responseBody.error_code}`
+        errorMessage = responseBody.error || responseBody.message || `Error code: ${responseBody.error_code}`
       }
     }
 
     if (isErrorResponse) {
+      const retryableMsg =
+        /rate|overload|too many|try again|timeout|temporarily|busy|忙碌|稍後再試|超時|過載|限流|暫時不可用|擁堵/i.test(
+          errorMessage,
+        )
+      const nonRetryableErr =
+        /not found|invalid|unauthorized|disabled|quota|insufficient_quota|no such|not exist|not support|not implement/i.test(
+          errorMessage,
+        )
       throw new APICallError({
         message: errorMessage,
         url: this.config.url({ path: "/chat/completions", modelId: this.modelId }),
@@ -370,7 +402,7 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV2 {
         statusCode: 500,
         responseHeaders,
         responseBody: JSON.stringify(responseBody),
-        isRetryable: true,
+        isRetryable: retryableMsg && !nonRetryableErr,
       })
     }
 
@@ -480,11 +512,7 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV2 {
       headers: combineHeaders(this.config.headers(), options.headers),
       body,
       failedResponseHandler: this.failedResponseHandler,
-      successfulResponseHandler: createSafeEventSourceResponseHandler(
-        this.chunkSchema,
-        reqUrl,
-        args,
-      ),
+      successfulResponseHandler: createSafeEventSourceResponseHandler(this.chunkSchema, reqUrl, args),
       abortSignal: options.abortSignal,
       fetch: this.config.fetch,
     })
@@ -558,7 +586,7 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV2 {
             // handle error chunks:
             if (value && typeof value === "object" && "error" in value) {
               finishReason = "error"
-              const errMsg = typeof value.error === "string" ? value.error : value.error?.message ?? "Unknown error"
+              const errMsg = typeof value.error === "string" ? value.error : (value.error?.message ?? "Unknown error")
               controller.enqueue({ type: "error", error: errMsg })
               return
             }

@@ -1257,11 +1257,11 @@ export namespace Provider {
         const isReasoning = model.capabilities.reasoning === true
         let base: number
         if (isQwen && isReasoning) {
-          base = 120_000 // 2 min: Qwen reasoning (qwq, qwen-plus thinking)
+          base = 300_000 // 5 min: Qwen reasoning (qwq, qwen-plus thinking) — extended for long chains
         } else if (isQwen) {
           base = 60_000 // 60s: Qwen non-reasoning (turbo, flash, coder)
         } else if (isReasoning) {
-          base = 120_000 // 2 min: other provider reasoning models
+          base = 300_000 // 5 min: other provider reasoning models
         } else {
           base = 30_000 // 30s default
         }

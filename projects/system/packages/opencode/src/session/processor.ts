@@ -16,9 +16,59 @@ import { Permission } from "@/permission"
 import { Question } from "@/question"
 import { PartID } from "./schema"
 import type { SessionID, MessageID } from "./schema"
+import { SysLoad } from "@/util/load"
+
+// ── Delta batching ──────────────────────────────────────────────────────────
+// Reasoning/text deltas arrive at high frequency (esp. Qwen reasoning models).
+// Instead of publishing one Bus event per delta (which floods the event loop),
+// we batch them and flush periodically.
+// Flush parameters adapt to system load: slower CPU → bigger batches
+const FLUSH_INTERVAL_BASE = 60
+const FLUSH_THRESHOLD_BASE = 16
+
+function flushInterval(): number {
+  const sat = SysLoad.saturation()
+  if (sat > 1.0) return FLUSH_INTERVAL_BASE * 2 // 120ms when overloaded
+  return FLUSH_INTERVAL_BASE
+}
+
+function flushThreshold(): number {
+  const sat = SysLoad.saturation()
+  if (sat > 1.5) return FLUSH_THRESHOLD_BASE * 4 // 64 deltas when severe
+  if (sat > 1.0) return FLUSH_THRESHOLD_BASE * 2 // 32 deltas when busy
+  return FLUSH_THRESHOLD_BASE
+}
+
+type Delta = { partID: string; field: string; delta: string }
+
+function createDeltaBatcher(flush: (batch: Delta[]) => void) {
+  let buf: Delta[] = []
+  let tid: ReturnType<typeof setTimeout> | undefined
+
+  function push(d: Delta) {
+    buf.push(d)
+    const thr = flushThreshold()
+    if (buf.length >= thr) return flushNow()
+    if (!tid) tid = setTimeout(flushNow, flushInterval())
+  }
+
+  function flushNow() {
+    if (tid) {
+      clearTimeout(tid)
+      tid = undefined
+    }
+    if (buf.length === 0) return
+    const batch = buf
+    buf = []
+    flush(batch)
+  }
+
+  return { push, flushNow }
+}
 
 export namespace SessionProcessor {
   const DOOM_LOOP_THRESHOLD = 3
+  const MAX_RETRIES = 5
   const log = Log.create({ service: "session.processor" })
 
   export type Info = Awaited<ReturnType<typeof create>>
@@ -48,9 +98,24 @@ export namespace SessionProcessor {
         needsCompaction = false
         const shouldBreak = (await Config.get()).experimental?.continue_loop_on_deny !== true
         while (true) {
+          let currentText: MessageV2.TextPart | undefined = undefined
+          let reasoningMap: Record<string, MessageV2.ReasoningPart> = {}
+
+          // Delta batcher: coalesces rapid reasoning/text deltas into batch flushes
+          // to prevent Bus event flood on slow CPUs (especially Qwen reasoning models)
+          const deltaBatcher = createDeltaBatcher((batch) => {
+            for (const d of batch) {
+              Bus.publish(MessageV2.Event.PartDelta, {
+                sessionID: input.sessionID,
+                messageID: input.assistantMessage.id,
+                partID: d.partID as any,
+                field: d.field,
+                delta: d.delta,
+              })
+            }
+          })
+
           try {
-            let currentText: MessageV2.TextPart | undefined
-            let reasoningMap: Record<string, MessageV2.ReasoningPart> = {}
             const stream = await LLM.stream(streamInput)
 
             for await (const value of stream.fullStream) {
@@ -84,9 +149,7 @@ export namespace SessionProcessor {
                     const part = reasoningMap[value.id]
                     part.text += value.text
                     if (value.providerMetadata) part.metadata = value.providerMetadata
-                    await Session.updatePartDelta({
-                      sessionID: part.sessionID,
-                      messageID: part.messageID,
+                    deltaBatcher.push({
                       partID: part.id,
                       field: "text",
                       delta: value.text,
@@ -97,6 +160,7 @@ export namespace SessionProcessor {
                 case "reasoning-end":
                   if (value.id in reasoningMap) {
                     const part = reasoningMap[value.id]
+                    deltaBatcher.flushNow()
                     part.text = part.text.trimEnd()
 
                     part.time = {
@@ -307,9 +371,7 @@ export namespace SessionProcessor {
                   if (currentText) {
                     currentText.text += value.text
                     if (value.providerMetadata) currentText.metadata = value.providerMetadata
-                    await Session.updatePartDelta({
-                      sessionID: currentText.sessionID,
-                      messageID: currentText.messageID,
+                    deltaBatcher.push({
                       partID: currentText.id,
                       field: "text",
                       delta: value.text,
@@ -319,6 +381,7 @@ export namespace SessionProcessor {
 
                 case "text-end":
                   if (currentText) {
+                    deltaBatcher.flushNow()
                     currentText.text = currentText.text.trimEnd()
                     const textOutput = await Plugin.trigger(
                       "experimental.text.complete",
@@ -341,6 +404,7 @@ export namespace SessionProcessor {
                   break
 
                 case "finish":
+                  deltaBatcher.flushNow()
                   break
 
                 default:
@@ -349,9 +413,13 @@ export namespace SessionProcessor {
                   })
                   continue
               }
-              if (needsCompaction) break
+              if (needsCompaction) {
+                deltaBatcher.flushNow()
+                break
+              }
             }
           } catch (e: any) {
+            deltaBatcher.flushNow()
             log.error("process", {
               error: e,
               stack: JSON.stringify(e.stack),
@@ -367,15 +435,19 @@ export namespace SessionProcessor {
               const retry = SessionRetry.retryable(error)
               if (retry !== undefined) {
                 attempt++
-                const delay = SessionRetry.delay(attempt, error.name === "APIError" ? error : undefined)
-                await SessionStatus.set(input.sessionID, {
-                  type: "retry",
-                  attempt,
-                  message: retry,
-                  next: Date.now() + delay,
-                })
-                await SessionRetry.sleep(delay, input.abort).catch(() => {})
-                continue
+                if (attempt > MAX_RETRIES) {
+                  log.error("max_retries_exceeded", { attempt, max: MAX_RETRIES, error: e.message })
+                } else {
+                  const delay = SessionRetry.delay(attempt, error.name === "APIError" ? error : undefined)
+                  await SessionStatus.set(input.sessionID, {
+                    type: "retry",
+                    attempt,
+                    message: retry,
+                    next: Date.now() + delay,
+                  })
+                  await SessionRetry.sleep(delay, input.abort).catch(() => {})
+                  continue
+                }
               }
               input.assistantMessage.error = error
               Bus.publish(Session.Event.Error, {

@@ -1184,6 +1184,12 @@ export namespace Config {
             error: "For custom LSP servers, 'extensions' array is required.",
           },
         ),
+      lsp_max_workers: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe("Maximum number of concurrent LSP worker processes (default: CPU cores / 2, clamped under load)"),
       instructions: z.array(z.string()).optional().describe("Additional instruction files or patterns to include"),
       layout: Layout.optional().describe("@deprecated Always uses stretch layout."),
       permission: Permission.optional(),

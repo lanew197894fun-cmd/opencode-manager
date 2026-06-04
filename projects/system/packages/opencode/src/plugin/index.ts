@@ -151,47 +151,70 @@ export namespace Plugin {
               if (init) hooks.push(init)
             }
 
-            // Load external plugins via PluginLoader
+            // Load external plugins via PluginLoader with timeout protection
             const plugins = cfg.plugin ?? []
             if (plugins.length) await Config.waitForDependencies()
 
-            const loaded = await PluginLoader.loadExternal({
-              items: plugins,
-              kind: "server",
-              report: {
-                start(candidate) {
-                  log.info("loading plugin", { path: candidate.plan.spec })
-                },
-                missing(candidate, _retry, message) {
-                  log.warn("plugin has no server entrypoint", { path: candidate.plan.spec, message })
-                },
-                error(candidate, _retry, stage, error, resolved) {
-                  const spec = candidate.plan.spec
-                  const cause = error instanceof Error ? (error.cause ?? error) : error
-                  const message = stage === "load" ? errorMessage(error) : errorMessage(cause)
-                  const parsed = { pkg: spec, version: "" }
-                  try {
-                    const { parsePluginSpecifier } = require("./shared")
-                    Object.assign(parsed, parsePluginSpecifier(spec))
-                  } catch {}
+            const PLUGIN_LOAD_TIMEOUT_MS = 30000 // 30 seconds per plugin batch
+            let loaded: PluginLoader.Loaded[] = []
 
-                  if (stage === "install") {
-                    log.error("failed to install plugin", { pkg: parsed.pkg, version: parsed.version, error: message })
-                    publishPluginError(`Failed to install plugin ${parsed.pkg}@${parsed.version}: ${message}`)
-                    return
-                  }
+            try {
+              const loadPromise = PluginLoader.loadExternal({
+                items: plugins,
+                kind: "server",
+                report: {
+                  start(candidate) {
+                    log.info("loading plugin", { path: candidate.plan.spec })
+                  },
+                  missing(candidate, _retry, message) {
+                    log.warn("plugin has no server entrypoint", { path: candidate.plan.spec, message })
+                  },
+                  error(candidate, _retry, stage, error, resolved) {
+                    const spec = candidate.plan.spec
+                    const cause = error instanceof Error ? (error.cause ?? error) : error
+                    const message = stage === "load" ? errorMessage(error) : errorMessage(cause)
+                    const parsed = { pkg: spec, version: "" }
+                    try {
+                      const { parsePluginSpecifier } = require("./shared")
+                      Object.assign(parsed, parsePluginSpecifier(spec))
+                    } catch {}
 
-                  if (stage === "compatibility") {
-                    log.warn("plugin incompatible", { path: spec, error: message })
-                    publishPluginError(`Plugin ${spec} skipped: ${message}`)
-                    return
-                  }
+                    if (stage === "install") {
+                      log.error("failed to install plugin", {
+                        pkg: parsed.pkg,
+                        version: parsed.version,
+                        error: message,
+                      })
+                      publishPluginError(`Failed to install plugin ${parsed.pkg}@${parsed.version}: ${message}`)
+                      return
+                    }
 
-                  log.error("failed to load plugin", { path: spec, target: resolved?.entry, error: message })
-                  publishPluginError(`Failed to load plugin ${spec}: ${message}`)
+                    if (stage === "compatibility") {
+                      log.warn("plugin incompatible", { path: spec, error: message })
+                      publishPluginError(`Plugin ${spec} skipped: ${message}`)
+                      return
+                    }
+
+                    log.error("failed to load plugin", { path: spec, target: resolved?.entry, error: message })
+                    publishPluginError(`Failed to load plugin ${spec}: ${message}`)
+                  },
                 },
-              },
-            })
+              })
+
+              const timeoutPromise = new Promise<PluginLoader.Loaded[]>((resolve) => {
+                setTimeout(() => {
+                  log.warn("plugin loading timed out", { timeoutMs: PLUGIN_LOAD_TIMEOUT_MS })
+                  resolve([])
+                }, PLUGIN_LOAD_TIMEOUT_MS)
+              })
+
+              loaded = await Promise.race([loadPromise, timeoutPromise])
+            } catch (err) {
+              const message = errorMessage(err)
+              log.error("plugin loading failed", { error: message })
+              publishPluginError(`Plugin loading failed: ${message}. System will continue without external plugins.`)
+              loaded = []
+            }
 
             for (const load of loaded) {
               if (!load) continue
@@ -233,7 +256,7 @@ export namespace Plugin {
           })
 
           // Subscribe to bus events, clean up when scope is closed
-          yield* Effect.acquireRelease(
+          const unsub = yield* Effect.acquireRelease(
             Effect.sync(() =>
               Bus.subscribeAll(async (input) => {
                 for (const hook of hooks) {

@@ -36,8 +36,15 @@ export namespace LLM {
     1,
     parseInt((typeof process !== "undefined" ? process.env.LLM_MAX_CONCURRENT : undefined) || "2", 10),
   )
+  // P1: semaphore acquire timeout — 超過此時間仍無法取得 slot 則拋錯，避免佇列無限膨脹
+  // 預設 120s，避免長時間推理模型（Qwen reasoning）導致誤殺
+  const ACQUIRE_TIMEOUT = Math.max(
+    5000,
+    parseInt((typeof process !== "undefined" ? process.env.LLM_ACQUIRE_TIMEOUT : undefined) || "120000", 10),
+  )
   let activeCount = 0
-  const waitQueue: Array<() => void> = []
+  let inflightCount = 0
+  const waitQueue: Array<{ cb: () => void; timer: ReturnType<typeof setTimeout> }> = []
 
   function acquire(): Promise<() => void> {
     if (activeCount < MAX_CONCURRENT) {
@@ -45,17 +52,33 @@ export namespace LLM {
       return Promise.resolve(() => {
         activeCount--
         const next = waitQueue.shift()
-        if (next) next()
+        if (next) {
+          clearTimeout(next.timer)
+          next.cb()
+        }
       })
     }
-    return new Promise<() => void>((resolve) => {
-      waitQueue.push(() => {
-        activeCount++
-        resolve(() => {
-          activeCount--
-          const next = waitQueue.shift()
-          if (next) next()
-        })
+    return new Promise<() => void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        // 從佇列移除已超時的等待者
+        const idx = waitQueue.findIndex((w) => w.timer === timer)
+        if (idx >= 0) waitQueue.splice(idx, 1)
+        reject(new Error(`Semaphore acquire timeout (${ACQUIRE_TIMEOUT}ms, active=${activeCount})`))
+      }, ACQUIRE_TIMEOUT)
+      waitQueue.push({
+        cb: () => {
+          clearTimeout(timer)
+          activeCount++
+          resolve(() => {
+            activeCount--
+            const next = waitQueue.shift()
+            if (next) {
+              clearTimeout(next.timer)
+              next.cb()
+            }
+          })
+        },
+        timer,
       })
     })
   }
@@ -252,7 +275,19 @@ export namespace LLM {
 
     // ─── 併發限制：避免連接風暴導致下游過載 ───
     // 最多同時 MAX_CONCURRENT 個 streamText() 連線建立中
+    l.info("semaphore", {
+      waiting: waitQueue.length,
+      active: activeCount,
+      maxConc: MAX_CONCURRENT,
+    })
     const release = await acquire()
+    inflightCount++
+    l.info("request", {
+      model: input.model.id,
+      tools: Object.keys(tools).length,
+      stream: true,
+      inflight: inflightCount,
+    })
     try {
       return streamText({
         onError(error) {
@@ -329,6 +364,7 @@ export namespace LLM {
         },
       })
     } finally {
+      inflightCount--
       release()
     }
   }

@@ -69,6 +69,8 @@ function createDeltaBatcher(flush: (batch: Delta[]) => void) {
 export namespace SessionProcessor {
   const DOOM_LOOP_THRESHOLD = 3
   const MAX_RETRIES = 5
+  const HEARTBEAT_INTERVAL = 5_000
+  const HEARTBEAT_TIMEOUT = 15_000
   const log = Log.create({ service: "session.processor" })
 
   export type Info = Awaited<ReturnType<typeof create>>

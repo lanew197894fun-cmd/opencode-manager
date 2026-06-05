@@ -96,6 +96,15 @@ const startEventStream = (input: { directory: string; workspaceID?: string }) =>
   })
 }
 
+// Initialize instance and plugins on worker startup
+await Instance.provide({
+  directory: process.cwd(),
+  init: InstanceBootstrap,
+  fn: async () => {
+    Log.Default.info("worker initialized", { directory: process.cwd() })
+  },
+})
+
 startEventStream({ directory: process.cwd() })
 
 export const rpc = {

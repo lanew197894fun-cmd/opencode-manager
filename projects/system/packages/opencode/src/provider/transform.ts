@@ -178,6 +178,24 @@ export namespace ProviderTransform {
           // Filter out reasoning parts from content
           const filteredContent = msg.content.filter((part: any) => part.type !== "reasoning")
 
+          // CRITICAL FIX: If filteredContent is empty but reasoningText exists, this means
+          // the model only outputted reasoning (common in compaction scenarios with Big Pickle).
+          // In this case, we must NOT discard the message. Instead, we treat the reasoning
+          // as the actual content to prevent data loss during compaction.
+          if (filteredContent.length === 0 && reasoningText) {
+            return {
+              ...msg,
+              content: [{ type: "text", text: reasoningText }],
+              providerOptions: {
+                ...msg.providerOptions,
+                openaiCompatible: {
+                  ...(msg.providerOptions as any)?.openaiCompatible,
+                  [field]: reasoningText,
+                },
+              },
+            }
+          }
+
           // Include reasoning_content | reasoning_details directly on the message for all assistant messages
           if (reasoningText) {
             return {

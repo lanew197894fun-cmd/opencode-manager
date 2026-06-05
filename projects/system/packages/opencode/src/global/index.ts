@@ -11,44 +11,67 @@ const cache = path.join(xdgCache!, app)
 const config = path.join(xdgConfig!, app)
 const state = path.join(xdgState!, app)
 
-export namespace Global {
-  export const Path = {
-    // Allow override via OPENCODE_TEST_HOME for test isolation
-    get home() {
-      return process.env.OPENCODE_TEST_HOME || os.homedir()
-    },
-    data,
-    bin: path.join(cache, "bin"),
-    log: path.join(data, "log"),
-    cache,
-    config,
-    state,
+const CACHE_VERSION = "21"
+let initialized = false
+
+async function ensureInitialized() {
+  if (initialized) return
+  initialized = true
+
+  await Promise.all([
+    fs.mkdir(data, { recursive: true }),
+    fs.mkdir(config, { recursive: true }),
+    fs.mkdir(state, { recursive: true }),
+    fs.mkdir(path.join(data, "log"), { recursive: true }),
+    fs.mkdir(path.join(cache, "bin"), { recursive: true }),
+  ])
+
+  const version = await Filesystem.readText(path.join(cache, "version")).catch(() => "0")
+
+  if (version !== CACHE_VERSION) {
+    try {
+      const contents = await fs.readdir(cache)
+      await Promise.all(
+        contents.map((item) =>
+          fs.rm(path.join(cache, item), {
+            recursive: true,
+            force: true,
+          }),
+        ),
+      )
+    } catch (e) {}
+    await Filesystem.write(path.join(cache, "version"), CACHE_VERSION)
   }
 }
 
-await Promise.all([
-  fs.mkdir(Global.Path.data, { recursive: true }),
-  fs.mkdir(Global.Path.config, { recursive: true }),
-  fs.mkdir(Global.Path.state, { recursive: true }),
-  fs.mkdir(Global.Path.log, { recursive: true }),
-  fs.mkdir(Global.Path.bin, { recursive: true }),
-])
-
-const CACHE_VERSION = "21"
-
-const version = await Filesystem.readText(path.join(Global.Path.cache, "version")).catch(() => "0")
-
-if (version !== CACHE_VERSION) {
-  try {
-    const contents = await fs.readdir(Global.Path.cache)
-    await Promise.all(
-      contents.map((item) =>
-        fs.rm(path.join(Global.Path.cache, item), {
-          recursive: true,
-          force: true,
-        }),
-      ),
-    )
-  } catch (e) {}
-  await Filesystem.write(path.join(Global.Path.cache, "version"), CACHE_VERSION)
+export namespace Global {
+  export const Path = {
+    get home() {
+      return process.env.OPENCODE_TEST_HOME || os.homedir()
+    },
+    get data() {
+      void ensureInitialized()
+      return data
+    },
+    get bin() {
+      void ensureInitialized()
+      return path.join(cache, "bin")
+    },
+    get log() {
+      void ensureInitialized()
+      return path.join(data, "log")
+    },
+    get cache() {
+      void ensureInitialized()
+      return cache
+    },
+    get config() {
+      void ensureInitialized()
+      return config
+    },
+    get state() {
+      void ensureInitialized()
+      return state
+    },
+  }
 }

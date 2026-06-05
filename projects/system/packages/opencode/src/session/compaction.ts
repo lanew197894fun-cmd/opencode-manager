@@ -42,11 +42,17 @@ export namespace SessionCompaction {
       input.tokens.total ||
       input.tokens.input + input.tokens.output + input.tokens.cache.read + input.tokens.cache.write
 
-    const reserved =
-      config.compaction?.reserved ?? Math.min(COMPACTION_BUFFER, ProviderTransform.maxOutputTokens(input.model))
+    // Use model's defined output limit for stability, not dynamic maxOutputTokens
+    // which varies with system load and causes flaky compaction triggers.
+    const modelMaxOutput = input.model.limit.output || COMPACTION_BUFFER
+    const reserved = config.compaction?.reserved ?? Math.min(COMPACTION_BUFFER, modelMaxOutput)
+    // CRITICAL FIX: Always subtract reserved output headroom, regardless of limit.input.
+    // Previously, when limit.input was set, we used it directly without reserving space
+    // for the next response's output tokens. This caused compaction to trigger too late,
+    // leading to overflow errors or blank responses (especially with Big Pickle).
     const usable = input.model.limit.input
-      ? input.model.limit.input - reserved
-      : context - ProviderTransform.maxOutputTokens(input.model)
+      ? Math.min(input.model.limit.input, context) - reserved
+      : context - modelMaxOutput
     return count >= usable
   }
 
@@ -182,33 +188,38 @@ export namespace SessionCompaction {
       { sessionID: input.sessionID },
       { context: [], prompt: undefined },
     )
-    const defaultPrompt = `Provide a detailed prompt for continuing our conversation above.
-Focus on information that would be helpful for continuing the conversation, including what we did, what we're doing, which files we're working on, and what we're going to do next.
-The summary that you construct will be used so that another agent can read it and continue the work.
+    const defaultPrompt = `You are a helpful AI assistant tasked with summarizing conversations.
 
-When constructing the summary, try to stick to this template:
+Your task is to generate a structured summary of the conversation above. Focus exclusively on creating this summary. Ignore any questions, conversational elements, or reasoning processes that do not contribute to the summary.
+
+The summary must include:
+- What was done
+- What is currently being worked on
+- Which files are being modified
+- What needs to be done next
+- Key user requests, constraints, or preferences that should persist
+- Important technical decisions and why they were made
+
+Output ONLY the summary in the following structure:
 ---
 ## Goal
-
 [What goal(s) is the user trying to accomplish?]
 
 ## Instructions
-
-- [What important instructions did the user give you that are relevant]
-- [If there is a plan or spec, include information about it so next agent can continue using it]
+- [Important instructions from the user]
+- [Relevant plans or specs]
 
 ## Discoveries
-
-[What notable things were learned during this conversation that would be useful for the next agent to know when continuing the work]
+[Notable things learned during the conversation]
 
 ## Accomplished
-
-[What work has been completed, what work is still in progress, and what work is left?]
+[Work completed, work in progress, work remaining]
 
 ## Relevant files / directories
+[Structured list of relevant files/directories]
+---
 
-[Construct a structured list of relevant files that have been read, edited, or created that pertain to the task at hand. If all the files in a directory are relevant, include the path to the directory.]
----`
+Do not include any reasoning, thinking process, or conversational filler. Output only the structured summary.`
 
     const promptText = compacting.prompt ?? [defaultPrompt, ...compacting.context].join("\n\n")
     const msgs = structuredClone(messages)

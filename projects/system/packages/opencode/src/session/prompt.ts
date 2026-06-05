@@ -688,6 +688,16 @@ export namespace SessionPrompt {
         system.push(STRUCTURED_OUTPUT_SYSTEM_PROMPT)
       }
 
+      // ─── PARSER 狀態：訊息格式化與角色標註 ───
+      const validMsgs = msgs.filter((m) => m.parts.length > 0)
+      const roles = new Set(validMsgs.map((m) => m.info.role))
+      log.info("parser", {
+        model: model.id,
+        total: msgs.length,
+        valid: validMsgs.length,
+        roles: [...roles].join(","),
+      })
+
       const result = await processor.process({
         user: lastUser,
         agent,
@@ -2072,7 +2082,11 @@ NOTE: At any point in time through this workflow you should feel free to ask the
           ? [{ role: "user" as const, content: subtaskParts.map((p) => p.prompt).join("\n") }]
           : MessageV2.toModelMessages(contextMessages, model)),
       ],
+    }).catch((err) => {
+      log.error("failed to generate title stream", { error: err })
+      return null
     })
+    if (!result) return
     const text = await result.text.catch((err) => log.error("failed to generate title", { error: err }))
     if (text) {
       const cleaned = text

@@ -156,64 +156,77 @@ export namespace Plugin {
             if (plugins.length) await Config.waitForDependencies()
 
             const PLUGIN_LOAD_TIMEOUT_MS = 30000 // 30 seconds per plugin batch
+            const PLUGIN_LOAD_MAX_RETRIES = 3
             let loaded: PluginLoader.Loaded[] = []
 
-            try {
-              const loadPromise = PluginLoader.loadExternal({
-                items: plugins,
-                kind: "server",
-                report: {
-                  start(candidate) {
-                    log.info("loading plugin", { path: candidate.plan.spec })
+            for (let attempt = 1; attempt <= PLUGIN_LOAD_MAX_RETRIES; attempt++) {
+              try {
+                const loadPromise = PluginLoader.loadExternal({
+                  items: plugins,
+                  kind: "server",
+                  report: {
+                    start(candidate) {
+                      log.info("loading plugin", { path: candidate.plan.spec })
+                    },
+                    missing(candidate, _retry, message) {
+                      log.warn("plugin has no server entrypoint", { path: candidate.plan.spec, message })
+                    },
+                    error(candidate, _retry, stage, error, resolved) {
+                      const spec = candidate.plan.spec
+                      const cause = error instanceof Error ? (error.cause ?? error) : error
+                      const message = stage === "load" ? errorMessage(error) : errorMessage(cause)
+                      const parsed = { pkg: spec, version: "" }
+                      try {
+                        const { parsePluginSpecifier } = require("./shared")
+                        Object.assign(parsed, parsePluginSpecifier(spec))
+                      } catch {}
+
+                      if (stage === "install") {
+                        log.error("failed to install plugin", {
+                          pkg: parsed.pkg,
+                          version: parsed.version,
+                          error: message,
+                        })
+                        publishPluginError(`Failed to install plugin ${parsed.pkg}@${parsed.version}: ${message}`)
+                        return
+                      }
+
+                      if (stage === "compatibility") {
+                        log.warn("plugin incompatible", { path: spec, error: message })
+                        publishPluginError(`Plugin ${spec} skipped: ${message}`)
+                        return
+                      }
+
+                      log.error("failed to load plugin", { path: spec, target: resolved?.entry, error: message })
+                      publishPluginError(`Failed to load plugin ${spec}: ${message}`)
+                    },
                   },
-                  missing(candidate, _retry, message) {
-                    log.warn("plugin has no server entrypoint", { path: candidate.plan.spec, message })
-                  },
-                  error(candidate, _retry, stage, error, resolved) {
-                    const spec = candidate.plan.spec
-                    const cause = error instanceof Error ? (error.cause ?? error) : error
-                    const message = stage === "load" ? errorMessage(error) : errorMessage(cause)
-                    const parsed = { pkg: spec, version: "" }
-                    try {
-                      const { parsePluginSpecifier } = require("./shared")
-                      Object.assign(parsed, parsePluginSpecifier(spec))
-                    } catch {}
+                })
 
-                    if (stage === "install") {
-                      log.error("failed to install plugin", {
-                        pkg: parsed.pkg,
-                        version: parsed.version,
-                        error: message,
-                      })
-                      publishPluginError(`Failed to install plugin ${parsed.pkg}@${parsed.version}: ${message}`)
-                      return
-                    }
+                const timeoutPromise = new Promise<PluginLoader.Loaded[]>((resolve) => {
+                  setTimeout(() => {
+                    log.warn("plugin loading timed out", { timeoutMs: PLUGIN_LOAD_TIMEOUT_MS, attempt })
+                    resolve([])
+                  }, PLUGIN_LOAD_TIMEOUT_MS)
+                })
 
-                    if (stage === "compatibility") {
-                      log.warn("plugin incompatible", { path: spec, error: message })
-                      publishPluginError(`Plugin ${spec} skipped: ${message}`)
-                      return
-                    }
-
-                    log.error("failed to load plugin", { path: spec, target: resolved?.entry, error: message })
-                    publishPluginError(`Failed to load plugin ${spec}: ${message}`)
-                  },
-                },
-              })
-
-              const timeoutPromise = new Promise<PluginLoader.Loaded[]>((resolve) => {
-                setTimeout(() => {
-                  log.warn("plugin loading timed out", { timeoutMs: PLUGIN_LOAD_TIMEOUT_MS })
-                  resolve([])
-                }, PLUGIN_LOAD_TIMEOUT_MS)
-              })
-
-              loaded = await Promise.race([loadPromise, timeoutPromise])
-            } catch (err) {
-              const message = errorMessage(err)
-              log.error("plugin loading failed", { error: message })
-              publishPluginError(`Plugin loading failed: ${message}. System will continue without external plugins.`)
-              loaded = []
+                loaded = await Promise.race([loadPromise, timeoutPromise])
+                if (loaded.length > 0 || attempt === PLUGIN_LOAD_MAX_RETRIES) break
+                log.info(`plugin loading retry ${attempt}/${PLUGIN_LOAD_MAX_RETRIES}`)
+                await new Promise((r) => setTimeout(r, 2000 * attempt)) // exponential backoff
+              } catch (err) {
+                const message = errorMessage(err)
+                log.error("plugin loading failed", { error: message, attempt })
+                if (attempt === PLUGIN_LOAD_MAX_RETRIES) {
+                  publishPluginError(
+                    `Plugin loading failed after ${PLUGIN_LOAD_MAX_RETRIES} attempts: ${message}. System will continue without external plugins.`,
+                  )
+                  loaded = []
+                } else {
+                  log.info(`plugin loading retry ${attempt}/${PLUGIN_LOAD_MAX_RETRIES}`)
+                  await new Promise((r) => setTimeout(r, 2000 * attempt))
+                }
+              }
             }
 
             for (const load of loaded) {

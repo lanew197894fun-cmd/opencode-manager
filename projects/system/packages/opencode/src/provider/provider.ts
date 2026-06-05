@@ -69,14 +69,26 @@ export namespace Provider {
 
     const reader = res.body.getReader()
     let lastActivity = performance.now()
+    let absoluteTimeoutId: ReturnType<typeof setTimeout> | null = null
 
     const body = new ReadableStream<Uint8Array>({
       async pull(ctrl) {
+        // 絕對超時：從 stream 開始計時，無論是否有 chunk 到達
+        if (!absoluteTimeoutId) {
+          absoluteTimeoutId = setTimeout(() => {
+            if (!ctrl.desiredSize) return // already closed
+            const err = new Error(`Absolute SSE timeout after ${ms}ms`)
+            log.warn("sse_absolute_timeout", { limit: ms, error: err.message })
+            ctl.abort(err)
+            void reader.cancel(err)
+          }, ms)
+        }
+
         const part = await new Promise<Awaited<ReturnType<typeof reader.read>>>((resolve, reject) => {
-          const id = setTimeout(() => {
+          const idleId = setTimeout(() => {
             const idleTime = performance.now() - lastActivity
             const err = new Error(`SSE read timed out after ${idleTime}ms of inactivity (limit: ${ms}ms)`)
-            log.warn("sse_timeout", { idleTime, limit: ms, error: err.message })
+            log.warn("sse_idle_timeout", { idleTime, limit: ms, error: err.message })
             ctl.abort(err)
             void reader.cancel(err)
             reject(err)
@@ -84,18 +96,19 @@ export namespace Provider {
 
           reader.read().then(
             (part) => {
-              clearTimeout(id)
+              clearTimeout(idleId)
               lastActivity = performance.now()
               resolve(part)
             },
             (err) => {
-              clearTimeout(id)
+              clearTimeout(idleId)
               reject(err)
             },
           )
         })
 
         if (part.done) {
+          if (absoluteTimeoutId) clearTimeout(absoluteTimeoutId)
           ctrl.close()
           return
         }
@@ -103,6 +116,7 @@ export namespace Provider {
         ctrl.enqueue(part.value)
       },
       async cancel(reason) {
+        if (absoluteTimeoutId) clearTimeout(absoluteTimeoutId)
         ctl.abort(reason)
         await reader.cancel(reason)
       },
@@ -1250,7 +1264,7 @@ export namespace Provider {
       delete options["chunkTimeout"]
 
       // Auto-adjust chunkTimeout: only apply 120s when BOTH Qwen AND reasoning
-      // Non-reasoning Qwen models (turbo/flash) get 45s — avoids 2-min wait for simple models
+      // Non-reasoning Qwen models (turbo/flash) get 120s — prevents premature timeout on complex tasks
       // System load is factored in: overloaded laptop gets longer timeouts to avoid false positives
       if (chunkTimeout === undefined || chunkTimeout === null) {
         const isQwen = model.id.toLowerCase().includes("qwen") || model.providerID === "alibaba-cn"
@@ -1259,7 +1273,7 @@ export namespace Provider {
         if (isQwen && isReasoning) {
           base = 300_000 // 5 min: Qwen reasoning (qwq, qwen-plus thinking) — extended for long chains
         } else if (isQwen) {
-          base = 60_000 // 60s: Qwen non-reasoning (turbo, flash, coder)
+          base = 120_000 // 120s: Qwen non-reasoning (turbo, flash, coder) — increased from 60s to prevent stalls
         } else if (isReasoning) {
           base = 300_000 // 5 min: other provider reasoning models
         } else {

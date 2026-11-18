@@ -41,7 +41,7 @@ projects/ClawTeam/
 projects/LinServer880-Dist/
 projects/cc-switch/
 projects/independent/
-projects/opencode-portable/
+# projects/opencode-portable/ 已解除排除：僅提交攜帶版核心腳本與文件（敏感資料仍由下方規則排除）
 projects/opencode-portable-pr8963/
 projects/qwen2api-stable/
 projects/shared-deps/
@@ -53,3 +53,13 @@ projects/bunfig.toml
 # Runtime data (cross-device, not for version control)
 .opencode/
 **/.opencode/
+
+# opencode-portable: 只版本控制核心腳本與文件，排除本機執行期/敏感資料
+projects/opencode-portable/**/.opencode/
+projects/opencode-portable/.opencode/
+projects/opencode-portable/**/memory/
+projects/opencode-portable/**/xdg/
+projects/opencode-portable/**/node_modules/
+projects/opencode-portable/**/*.log
+projects/opencode-portable/**/*.deb
+projects/opencode-portable/packages/

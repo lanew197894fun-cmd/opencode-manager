@@ -1,0 +1,100 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "compaction": {
+    "auto": true,
+    "prune": true,
+    "max_tokens": 100000,
+  },
+  // 关闭背景版本更新提示（local 版本号与线上不符会误报，sh/bun dev 皆生效）
+  "autoupdate": false,
+  "provider": {
+    "opencode": {
+      "options": {},
+    },
+    "qwen-proxy": {
+      "name": "Qwen2API Proxy",
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "http://127.0.0.1:3456/v1",
+        "apiKey": "sk-qwen2api-test-2026",
+      },
+      "models": {
+        "qwen3.6-plus": {
+          "id": "qwen3.6-plus",
+          "name": "Qwen3.6 Plus",
+          // 【千問代理客戶端專用】context 貼近 chat-proxy 實際上限 16000
+          // 與全域 ~/.config/opencode/opencode.jsonc 保持一致，避免模型混淆
+          "limit": { "context": 16000, "output": 8192 },
+          "cost": { "input": 0, "output": 0 },
+          "tool_call": true,
+          "reasoning": true,
+          "attachment": false,
+          "modalities": { "input": ["text"], "output": ["text"] },
+        },
+      },
+    },
+    "qwen": {
+      "name": "Qwen (Official, via qwen2api)",
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "http://127.0.0.1:3000/v1",
+        "apiKey": "sk-qwen2api-test-2026",
+      },
+      "models": {
+        "qwen3.8-omni-flash": {
+          "id": "qwen3.8-omni-flash",
+          "name": "Qwen3.8 Omni Flash",
+          "limit": { "context": 16000, "output": 8192 },
+          "cost": { "input": 0, "output": 0 },
+          "tool_call": true,
+          "reasoning": true,
+          "attachment": false,
+          "modalities": { "input": ["text"], "output": ["text"] },
+        },
+        "qwen3.7-plus": {
+          "id": "qwen3.7-plus",
+          "name": "Qwen3.7 Plus",
+          "limit": { "context": 16000, "output": 8192 },
+          "cost": { "input": 0, "output": 0 },
+          "tool_call": true,
+          "reasoning": true,
+          "attachment": true,
+          "modalities": {
+            "input": ["text", "image", "video", "audio"],
+            "output": ["text"],
+          },
+        },
+        "qwen3.7-plus-thinking": {
+          "id": "qwen3.7-plus-thinking",
+          "name": "Qwen3.7 Plus Thinking (最強推理)",
+          "limit": { "context": 16000, "output": 8192 },
+          "cost": { "input": 0, "output": 0 },
+          "tool_call": true,
+          "reasoning": true,
+          "attachment": false,
+          "modalities": { "input": ["text"], "output": ["text"] },
+        },
+      },
+    },
+  },
+  "permission": {
+    "bash": "allow",
+    "read": "allow",
+    "edit": "allow",
+    "glob": "allow",
+    "grep": "allow",
+    "todowrite": "allow",
+    "task": "allow",
+    "webfetch": "allow",
+    "websearch": "allow",
+    "codesearch": "allow",
+    "edit_protected": {
+      "packages/opencode/migration/*": "deny",
+    },
+  },
+  "tools": {
+    "github-triage": false,
+    "github-pr-search": false,
+  },
+  "mcp": {},
+}

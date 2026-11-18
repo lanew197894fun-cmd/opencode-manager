@@ -1,0 +1,11 @@
+.  **遞迴展開
+interface Cfg {
+ **：對每個屬 db: { host: string; port性的值型別 `T[K: number }
+ ]` 再次套用 `DeepPartial log: { level: string; file: string }`，確保巢狀結構的每一
+}
+
+type PartialCfg層都被處理。
+
+ = DeepPartial<Cfg>;
+//### 範例
+

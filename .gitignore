@@ -41,7 +41,7 @@ projects/ClawTeam/
 projects/LinServer880-Dist/
 projects/cc-switch/
 projects/independent/
-# projects/opencode-portable/ 已解除排除：僅提交攜帶版核心腳本與文件（敏感資料仍由下方規則排除）
+# projects/opencode-portable/ 已解除排除：提交完整攜帶版程式碼（敏感資料仍由下方規則排除）
 projects/opencode-portable-pr8963/
 projects/qwen2api-stable/
 projects/shared-deps/
@@ -54,12 +54,24 @@ projects/bunfig.toml
 .opencode/
 **/.opencode/
 
-# opencode-portable: 只版本控制核心腳本與文件，排除本機執行期/敏感資料
+# opencode-portable: 放行完整程式碼，排除本機執行期/敏感資料
 projects/opencode-portable/**/.opencode/
-projects/opencode-portable/.opencode/
 projects/opencode-portable/**/memory/
 projects/opencode-portable/**/xdg/
 projects/opencode-portable/**/node_modules/
+projects/opencode-portable/**/.dev/
 projects/opencode-portable/**/*.log
 projects/opencode-portable/**/*.deb
-projects/opencode-portable/packages/
+projects/opencode-portable/**/*.db
+projects/opencode-portable/**/*.db-shm
+projects/opencode-portable/**/*.db-wal
+projects/opencode-portable/**/*.bun-build
+
+# 放行攜帶版設定（金鑰走環境變數，執行期資料仍排除）
+!projects/opencode-portable/.opencode/
+projects/opencode-portable/.opencode/*
+!projects/opencode-portable/.opencode/opencode.jsonc
+!projects/opencode-portable/.opencode/package.json
+!projects/opencode-portable/.opencode/bun.lock
+!projects/opencode-portable/.opencode/language.json
+!projects/opencode-portable/.opencode/env.d.ts

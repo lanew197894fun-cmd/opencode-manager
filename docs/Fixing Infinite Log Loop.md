@@ -17,16 +17,6 @@ Continue
 
 主機可達。現在連接 SSH 查看問題：
 
-*User accepted the command `sshpass -p 'Love94Fun' ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 ReaMasTer@100.71.40.106 "dir 'D:\Tools\opencode\opencode-manager\projects\system' 2>&1 | head -50"`*
-
-*User accepted the command `which sshpass || apt-get install -y sshpass 2>/dev/null || echo "trying alternative"`*
-
-*User accepted the command `sudo apt-get install -y sshpass 2>&1 | tail -5`*
-
-*User accepted the command `sshpass -p 'Love94Fun' ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 ReaMasTer@100.71.40.106 "ls /mnt/d/Tools/opencode/opencode-manager/projects/system/ 2>/dev/null || dir 'D:\\Tools\\opencode\\opencode-manager\\projects\\system' 2>&1"`*
-
-*User accepted the command `sshpass -p 'Love94Fun' ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 ReaMasTer@100.71.40.106 "pwd && ls -la"`*
-
 ### Planner Response
 
 遠端是 Windows 系統，shell 是 cmd.exe 或 PowerShell。讓我用 Windows 命令：

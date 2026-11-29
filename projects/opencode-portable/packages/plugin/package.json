@@ -16,7 +16,7 @@
     "dist"
   ],
   "dependencies": {
-    "@opencode-ai/sdk": "file:/home/reamaster/opencode-manager/projects/system/packages/sdk/js",
+    "@opencode-ai/sdk": "workspace:*",
     "zod": "^3.24.0"
   },
   "devDependencies": {

@@ -2,95 +2,13 @@
 
 ---
 
-## 🧠 知識預讀規則（硬性規定）
-
-> 執行任何修改前先查 lesson+wiki，完成修改後須建新紀錄並同步維基索引。
-
-```
-進入專案 → 先以專案名查知識庫建立印象（Glob skill/lesson/*專案名* + Grep wiki-index.json 專案名）
-修改前   → Glob skill/lesson/*關鍵字* + Grep wiki-index.json → 關鍵字（日期輔助定位時間線）
-修改後   → 建新檔 skill/lesson/YYYY-MM-DD-HHmm-slug.md（禁止改舊檔，日期標題幫助追溯）
-紀錄後   → 更新 wiki-index.json（entries + links），不進 knowledge-autosave
-```
-
-未查前例=重複踩坑，未記lesson=查不到修過什麼，未同步wiki=搜不到。
-
-### 混亂自救（優先於問用戶）
-
-感到混亂、不確定、或「一問三不知」時，**先查工具再問人**：
-
-```
-1. memory_recover / memory_recall → 查對話歷史與記憶
-2. qwen_wiki_search → 查維基索引
-3. Glob skill/lesson/*關鍵字*    → 查 lesson 紀錄
-4. 以上皆無 → 再問用戶
-```
-
-### 路徑防呆（不靠記憶力）
-
-```
-1. 操作檔案前先用 ls/glob 確認目錄存在
-2. 有 user 提供的路徑 → 直接用，不要自己拼
-3. 自己拼路徑時 → 每層路徑都用 ls 確認再往下
-4. 發現路徑不存在 → 用 glob 找正確位置，不要猜
-```
-
-### 除錯紀律（避免誤判主因）
-
-**誤會主因是最大的風險。修錯比不修更糟。**
-
-```
-1. 先收集證據，再推論原因
-   → 至少兩種獨立證據指向同一結論，才接受
-
-2. 推論後先確認再動手
-   → 把「我認為原因是...，打算修...」說清楚
-   → 等確認後才改程式
-
-3. 一次只改一個變數
-   → 同時改多處 = 無法確認哪個有效
-   → 也無法回滚
-
-4. 修完後驗證
-   → 確認症狀消失
-   → 確認沒引入新問題
-
-5. 發現問題就修，禁止「根本次修改無關」藉口
-   → 除錯過程中發現任何 BUG 或異常，必須一併修復
-   → 禁止以「跟本次修改無關」為理由推託不修
-   → 修一個問題順手修三個問題 = 省三倍時間
-   → 如果真的不影響功能且無害，明確說「此問題不影響運作，暫不處理」而非「根本次修改無關」
-
-6. 測試遇到問題是常態，心態正確才能修完
-   → 發現問題 → 評估嚴重性 → 高的立即修，低的記錄後繼續
-   → 問題修不完是正常的，停下來不修才不正常
-   → 每次測試遇到的問題都是改進機會，別浪費
-   → 不影響本專案的問題 → 紀錄提報 bug，不追究誰造成的
-   → 「暫不處理」的問題必須有明確追蹤（lesson / TODO），不能丟進黑洞
-```
-
-知識庫、記憶、lesson 建了就是要用的。不先查就慌 = 白建了。
-
-### 提問限制（避免打斷使用者）
-
-```
-1. 能用工具查到的 → 不問
-2. 規則已寫清楚的 → 不問
-3. 可推論得出的   → 不問
-4. 真的非問不可   → 一次問完，不要連續問
-```
-
-問問題是把混亂轉嫁給使用者。查工具才是解決混亂的正確手段。
-
----
-
 ## ⚠️ 知識庫位置（非常重要）
 
 **安全區域（非系統包）：**
 
 ```
-knowledge_base_path: /home/reamaster/opencode-manager/projects/.opencode\skill\knowledge-autosave\scripts\.opencode\wiki-index.json
-wiki_directory: /home/reamaster/opencode-manager/projects/.opencode\skill\knowledge-autosave\scripts\.opencode\wiki\
+knowledge_base_path: D:\Tools\opencode\opencode-manager\projects\.opencode\skill\knowledge-autosave\scripts\.opencode\wiki-index.json
+wiki_directory: D:\Tools\opencode\opencode-manager\projects\.opencode\skill\knowledge-autosave\scripts\.opencode\wiki\
 ```
 
 **危險區域（絕對禁止存放，🔥 翻車即刪除區）**
@@ -126,8 +44,8 @@ wiki_directory: /home/reamaster/opencode-manager/projects/.opencode\skill\knowle
 ### 插件自動設定規範
 
 > 目標：插件安裝後**零手動配置**即可運行，對小白用戶友好。
-> 目標：插件化 製作可觀察訊息 給予AI修復接口 自動修復功能
-> 所有插件應遵循以下自動設定原則：
+> 目標：插件化  製作可觀察訊息 給予AI修復接口 自動修復功能
+所有插件應遵循以下自動設定原則：
 
 | 原則                 | 說明                                                                              |
 | -------------------- | --------------------------------------------------------------------------------- |
@@ -348,64 +266,6 @@ D:\880\LinServer880-Dist-main\LinServer880-Dist\開發免打包模式.bat
 - 技能文檔：`.opencode/skill/memory-lancedb-pro/SKILL.md`
 - 經驗總結：`.opencode/skill/lesson/memory-restructuring-complete.md`
 - 維基索引：`.opencode/skill/lesson/memory-wiki-index.md`
-
----
-
-## ⚠️ 追蹤紀律（強制）— 禁止斷追蹤
-
-> **上次教訓**：2026-06-14 ~ 2026-07-19 有 37 天無紀錄，導致不知改過什麼。
-
-### 強制規則
-
-```
-修改完成後 → 必須執行以下兩項（缺一不可）：
-
-1. 更新 docs/SYSTEM-CHANGELOG.md（在對應模組表格新增一行）
-2. 建立 lesson 檔案（projects/.opencode/skill/lesson/YYYY-MM-DD-HHmm-slug.md）
-```
-
-### 簡化記錄模板
-
-**lesson 檔案**（複製貼上即可）：
-
-```markdown
-# [簡短標題]
-
-## 日期
-YYYY-MM-DD HH:mm
-
-## 問題
-[症狀]
-
-## 原因
-[根因]
-
-## 解決
-[方案]
-
-## 影響
-[哪些檔案/服務]
-
-## 相關
-- lesson: [相關 lesson 連結]
-- wiki: [相關 wiki 連結]
-```
-
-**SYSTEM-CHANGELOG.md**（一行即可）：
-
-```markdown
-| 日期 | 簡述 | lesson 檔名 |
-```
-
-### 觸發時機
-
-| 時機 | 動作 |
-|------|------|
-| 修完 bug | ✅ 必須記錄 |
-| 新增功能 | ✅ 必須記錄 |
-| 重構/優化 | ✅ 必須記錄 |
-| 純語法修正 | ⚠️ 可跳過（但建議記錄） |
-| 查詢/觀看 | ❌ 不需記錄 |
 
 ---
 

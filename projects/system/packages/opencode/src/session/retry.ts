@@ -65,6 +65,22 @@ export namespace SessionRetry {
     )
   }
 
+  export function isQuotaError(error: ReturnType<NamedError["toObject"]>) {
+    if (!MessageV2.APIError.isInstance(error)) return false
+    const body = error.data.responseBody ?? ""
+    const message = error.data.message
+    const indicators = [
+      "FreeUsageLimitError",
+      "free usage limit",
+      "insufficient_quota",
+      "quota_exceeded",
+      "usage limit",
+      "no remaining credits",
+    ]
+    if (indicators.some((item) => body.includes(item) || message.includes(item))) return true
+    return error.data.statusCode === 429 && /免費額度|額度已用盡|使用量已達上限/.test(message)
+  }
+
   export function retryable(error: ReturnType<NamedError["toObject"]>) {
     // context overflow errors should not be retried
     if (MessageV2.ContextOverflowError.isInstance(error)) return undefined

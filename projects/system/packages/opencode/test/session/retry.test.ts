@@ -127,6 +127,31 @@ describe("session.retry.retryable", () => {
   })
 })
 
+describe("session.retry.isQuotaError", () => {
+  test("detects FreeUsageLimitError response body", () => {
+    const error = new MessageV2.APIError({
+      message: "boom",
+      isRetryable: false,
+      statusCode: 429,
+      responseBody: '{"error":{"type":"FreeUsageLimitError"}}',
+    }).toObject() as MessageV2.APIError
+    expect(SessionRetry.isQuotaError(error)).toBe(true)
+  })
+
+  test("detects localized quota message with 429", () => {
+    const error = new MessageV2.APIError({
+      message: "免費額度已用盡。預計 24 小時後重置。",
+      isRetryable: false,
+      statusCode: 429,
+    }).toObject() as MessageV2.APIError
+    expect(SessionRetry.isQuotaError(error)).toBe(true)
+  })
+
+  test("ignores ordinary api errors", () => {
+    expect(SessionRetry.isQuotaError(apiError())).toBe(false)
+  })
+})
+
 describe("session.message-v2.fromError", () => {
   test.concurrent(
     "converts ECONNRESET socket errors to retryable APIError",

@@ -1568,7 +1568,7 @@ export namespace Provider {
         "gpt-5-nano",
       ]
       if (providerID.startsWith("opencode")) {
-        priority = ["gpt-5-nano"]
+        priority = ["gpt-5-nano", "flash-free", "free"]
       }
       if (providerID.startsWith("github-copilot")) {
         // prioritize free models for github copilot
@@ -1606,6 +1606,17 @@ export namespace Provider {
     }
 
     return undefined
+  }
+
+  export async function getFallbackModel(current: Provider.Model) {
+    const provider = await state().then((state) => state.providers[current.providerID])
+    if (!provider) return undefined
+    const candidates = Object.values(provider.models)
+      .filter((model) => model.id !== current.id && model.cost?.input === 0)
+      .sort((a, b) => String(a.id).localeCompare(String(b.id)))
+    const candidate = candidates[0]
+    if (!candidate) return undefined
+    return getModel(current.providerID, ModelID.make(candidate.id))
   }
 
   const priority = ["gpt-5", "claude-sonnet-4", "big-pickle", "gemini-3-pro"]

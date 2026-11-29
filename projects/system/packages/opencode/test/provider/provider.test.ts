@@ -941,6 +941,53 @@ test("getSmallModel returns appropriate small model", async () => {
   })
 })
 
+test("getFallbackModel selects another free model from the same provider", async () => {
+  await using tmp = await tmpdir({
+    init: async (dir) => {
+      await Bun.write(
+        path.join(dir, "opencode.json"),
+        JSON.stringify({
+          $schema: "https://opencode.ai/config.json",
+          provider: {
+            anthropic: {
+              models: {
+                "big-pickle": {
+                  id: "big-pickle",
+                  name: "Big Pickle",
+                  cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
+                },
+                "beam-free": {
+                  id: "beam-free",
+                  name: "Beam Free",
+                  cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
+                },
+                "paid-model": {
+                  id: "paid-model",
+                  name: "Paid Model",
+                  cost: { input: 5, output: 15, cache: { read: 0, write: 0 } },
+                },
+              },
+            },
+          },
+        }),
+      )
+    },
+  })
+  await Instance.provide({
+    directory: tmp.path,
+    init: async () => {
+      Env.set("ANTHROPIC_API_KEY", "test-api-key")
+    },
+    fn: async () => {
+      const providers = await Provider.list()
+      const current = providers[ProviderID.anthropic].models["big-pickle"]
+      const fallback = await Provider.getFallbackModel(current)
+      expect(fallback).toBeDefined()
+      expect(String(fallback?.id)).toBe("beam-free")
+    },
+  })
+})
+
 test("getSmallModel respects config small_model override", async () => {
   await using tmp = await tmpdir({
     init: async (dir) => {

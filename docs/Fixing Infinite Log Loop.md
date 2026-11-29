@@ -4,9 +4,6 @@ Note: _This is purely the output of the chat conversation and does not contain a
 
 ### User Input
 
-嘗試 連接 主力機 ssh 幫找出主因並修復 opencode D:\Tools\opencode\opencode-manager\projects\system 
-用戶名 ReaMasTer 密碼Love94Fun 使用 Trayscale 連線 100.71.40.106   查找狂噴壓縮對話無內容主因並修復它 
-
 ### User Input
 
 Continue
